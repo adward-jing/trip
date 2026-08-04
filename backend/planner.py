@@ -12,7 +12,7 @@ from data.gas_stations import GAS_STATIONS
 from data.city_coords import estimate_intercity_transport, get_city_coord
 from data.pricing import (
     compute_price_factor, compute_avg_price_factor,
-    get_trip_date_range, get_holiday_name, PUBLIC_HOLIDAYS
+    get_trip_date_range
 )
 
 
