@@ -289,10 +289,22 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
                 }
             elif day_num == days:
                 day_transport_cost = half_transport
+                # 返程方向反转：from_city/to_city 互换
+                return_from = transport_info["to_city"]
+                return_to = transport_info["from_city"]
+                # 重建 description 中的城市方向
+                orig_from = transport_info["from_city"]
+                orig_to = transport_info["to_city"]
+                return_desc = transport_info["description"]
+                return_desc = return_desc.replace(orig_from, "\x00")
+                return_desc = return_desc.replace(orig_to, orig_from)
+                return_desc = return_desc.replace("\x00", orig_to)
                 day_transport_info = {
                     **transport_info,
+                    "from_city": return_from,
+                    "to_city": return_to,
                     "total_cost": half_transport,
-                    "description": f"返程: {transport_info['description']}",
+                    "description": f"返程: {return_desc}",
                 }
 
         daily_total = day_ticket_cost + fuel_cost + meals_cost + day_transport_cost
