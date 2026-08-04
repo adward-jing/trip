@@ -24,7 +24,11 @@
                 </div>
                 <div class="form-group">
                     <label>出发地</label>
-                    <input type="text" id="startLocation" placeholder="如：上海" />
+                    <input type="text" id="startLocation" placeholder="如：北京" />
+                </div>
+                <div class="form-group">
+                    <label>出发日期</label>
+                    <input type="date" id="startDate" />
                 </div>
                 <div class="form-group">
                     <label>总预算（元）</label>
@@ -74,6 +78,9 @@
 
         <!-- 结果区域 -->
         <div id="results" style="display:none;">
+            <!-- 价格系数提示 -->
+            <div class="panel price-factor-panel" id="priceFactorPanel" style="display:none;"></div>
+
             <!-- 预算概览 -->
             <div class="panel summary-panel">
                 <h2>💰 预算概览</h2>

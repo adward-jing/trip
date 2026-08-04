@@ -21,6 +21,7 @@ class TripConstraints(BaseModel):
     days: int = Field(..., ge=1, description="旅行天数")
     destination: str = Field(..., description="目的地城市")
     start_location: str = Field(default="", description="出发地")
+    start_date: str = Field(default="", description="出发日期 (YYYY-MM-DD)，留空则默认今天")
     transport: str = Field(default="driving", description="交通方式: driving/public/transit")
     preferences: list[str] = Field(default=[], description="偏好类型: nature/history/food/amusement/relaxation")
     vehicle_range_km: float = Field(default=400, description="满油续航里程（km）")
@@ -33,7 +34,7 @@ class Attraction(BaseModel):
     id: str
     name: str
     city: str
-    category: str  # nature/history/food/amusement/relaxation
+    category: str
     ticket_adult: float = 0
     ticket_child: float = 0
     suggested_hours: float = 2
@@ -70,7 +71,7 @@ class TransportInfo(BaseModel):
     """城际交通信息"""
     from_city: str = ""
     to_city: str = ""
-    type: str = "unknown"  # flight / high_speed_rail / unknown
+    type: str = "unknown"
     type_label: str = "未知"
     distance_km: float = 0
     adult_price: float = 0
@@ -79,11 +80,13 @@ class TransportInfo(BaseModel):
     duration_hours: float = 0
     description: str = ""
     round_trip: bool = True
+    price_factor: Optional[dict] = None  # 淡旺季价格系数信息
 
 
 class DayPlan(BaseModel):
     """单日行程"""
     day: int
+    date: str = ""
     attractions: list[dict]
     hotel: Optional[dict] = None
     gas_stations: list[dict] = []
@@ -93,7 +96,8 @@ class DayPlan(BaseModel):
     hotel_cost: float = 0
     meals_cost: float = 0
     transport_cost: float = 0
-    transport_info: Optional[dict] = None  # 城际交通信息（仅首末天）
+    transport_info: Optional[dict] = None
+    price_factor: Optional[dict] = None  # 当日价格系数
     daily_total: float = 0
 
 
@@ -103,5 +107,6 @@ class TripPlan(BaseModel):
     summary: dict
     days: list[DayPlan]
     route_coordinates: list[list[float]]
-    transport: Optional[dict] = None  # 城际交通总信息
+    transport: Optional[dict] = None
+    price_factor: Optional[dict] = None  # 整体价格系数
     warnings: list[str] = []

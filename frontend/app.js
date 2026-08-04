@@ -1,6 +1,12 @@
 // 旅行规划器前端逻辑
 let mapInstance = null;
 
+// 默认出发日期为今天
+function setDefaultDate() {
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('startDate').value = today;
+}
+
 // 加载城市列表
 async function loadCities() {
     const resp = await fetch('/api/cities');
@@ -31,6 +37,7 @@ async function generatePlan() {
         days: parseInt(document.getElementById('days').value),
         destination: document.getElementById('destination').value,
         start_location: document.getElementById('startLocation').value,
+        start_date: document.getElementById('startDate').value,
         transport: 'driving',
         preferences,
         vehicle_range_km: 400,
@@ -62,10 +69,50 @@ async function generatePlan() {
     }
 }
 
+// 渲染价格系数标签
+function renderFactorBadge(pf) {
+    if (!pf) return '';
+    const mult = pf.factor;
+    const isUp = mult > 1.05;
+    const isDown = mult < 0.95;
+    const cls = isUp ? 'factor-up' : (isDown ? 'factor-down' : 'factor-normal');
+    const arrow = isUp ? '📈' : (isDown ? '📉' : '➖');
+    const pct = Math.round(Math.abs(mult - 1) * 100);
+    const desc = isUp ? `上浮${pct}%` : (isDown ? `下调${pct}%` : '无浮动');
+    return `<span class="factor-badge ${cls}">${arrow} ${pf.label} · ${desc}</span>`;
+}
+
 // 渲染旅行计划
 function renderPlan(plan) {
     const s = plan.summary;
     const remainingClass = s.remaining < 0 ? 'danger' : 'success';
+
+    // 价格系数提示
+    const pfPanel = document.getElementById('priceFactorPanel');
+    if (plan.price_factor) {
+        const pf = plan.price_factor;
+        const mult = pf.factor;
+        const isUp = mult > 1.05;
+        const isDown = mult < 0.95;
+        const bgClass = isUp ? 'pf-high' : (isDown ? 'pf-low' : 'pf-normal');
+
+        let factorsHtml = '';
+        if (pf.factors && pf.factors.length) {
+            factorsHtml = pf.factors.map(f => `<span class="pf-tag">${f}</span>`).join('');
+        }
+
+        pfPanel.innerHTML = `
+            <h2>📅 出行时段分析</h2>
+            <div class="pf-info ${bgClass}">
+                <div class="pf-label">${pf.label}</div>
+                <div class="pf-mult">综合价格系数: ×${mult}</div>
+                <div class="pf-factors">${factorsHtml}</div>
+            </div>
+        `;
+        pfPanel.style.display = 'block';
+    } else {
+        pfPanel.style.display = 'none';
+    }
 
     // 预算概览
     let summaryCards = `
@@ -89,9 +136,10 @@ function renderPlan(plan) {
     if (plan.transport && plan.transport.total_cost > 0) {
         const t = plan.transport;
         const icon = t.type === 'flight' ? '✈️' : '🚄';
+        const factorBadge = t.price_factor ? renderFactorBadge(t.price_factor) : '';
         transportHtml = `
             <div class="transport-info">
-                <h3>${icon} 城际交通 - ${t.type_label}（往返）</h3>
+                <h3>${icon} 城际交通 - ${t.type_label}（往返） ${factorBadge}</h3>
                 <div class="transport-detail">
                     <span>📍 ${t.from_city} → ${t.to_city}</span>
                     <span>📏 ${t.distance_km} km</span>
@@ -134,25 +182,32 @@ function renderPlan(plan) {
             </div>
         `).join('');
 
-        const hotelHtml = day.hotel ? `
-            <div class="hotel-info">🏨 ${day.hotel.hotel.name} - ${day.hotel.hotel.address} |
-                ¥${day.hotel.hotel.price_per_night}/晚 |
-                评分 ${'⭐'.repeat(Math.round(day.hotel.hotel.rating))}</div>
-        ` : '';
+        // 酒店信息（展示原价 vs 调整后价格）
+        let hotelHtml = '';
+        if (day.hotel) {
+            const h = day.hotel;
+            const hotel = h.hotel;
+            let priceDisplay = `¥${h.cost}/晚`;
+            if (h.price_adjusted && h.original_price) {
+                priceDisplay = `<span class="price-original">¥${h.original_price}</span> → <span class="price-adjusted">¥${h.cost}</span>/晚`;
+            }
+            hotelHtml = `<div class="hotel-info">🏨 ${hotel.name} - ${hotel.address} | ${priceDisplay} | 评分 ${'⭐'.repeat(Math.round(hotel.rating))}</div>`;
+        }
 
         const gasHtml = day.gas_stations.map(g => `
-            <div class="gas-info">⛽ ${g.station.name} - ${g.station.address} |
-                油价 ¥${g.station.price}/L | ${g.reason}</div>
+            <div class="gas-info">⛽ ${g.station.name} - ${g.station.address} | 油价 ¥${g.station.price}/L | ${g.reason}</div>
         `).join('');
 
         // 城际交通信息（首末天）
         const dayTransportHtml = day.transport_info ? `
             <div class="day-transport-info">
                 ${day.transport_info.type === 'flight' ? '✈️' : '🚄'}
-                ${day.transport_info.description} |
-                ¥${day.transport_info.total_cost}
+                ${day.transport_info.description} | ¥${day.transport_info.total_cost}
             </div>
         ` : '';
+
+        // 当日价格系数
+        const factorBadge = day.price_factor ? renderFactorBadge(day.price_factor) : '';
 
         const dayMetaItems = [
             `<span>🚗 驾车 ${day.driving_km} km</span>`,
@@ -165,7 +220,7 @@ function renderPlan(plan) {
 
         return `
             <div class="day-card">
-                <h3>Day ${day.day} - 第${day.day}天行程</h3>
+                <h3>Day ${day.day} - 第${day.day}天 ${day.date ? `· ${day.date}` : ''} ${factorBadge}</h3>
                 ${dayTransportHtml}
                 ${attractionsHtml}
                 ${hotelHtml}
@@ -207,7 +262,6 @@ function renderMap(plan) {
         dashArray: '10, 8',
     }).addTo(mapInstance);
 
-    // 标记景点
     plan.days.forEach((day, dayIdx) => {
         day.attractions.forEach((a, i) => {
             const attr = a.attraction;
@@ -242,17 +296,12 @@ function renderMap(plan) {
         });
     });
 
-    // 如果有城际交通，标记出发地
-    if (plan.transport && plan.transport.from_city) {
-        // 出发地坐标由后端提供不太方便，这里简单跳过
-        // 实际可扩展在地图上绘制出发地→目的地连线
-    }
-
     mapInstance.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
 }
 
 // 初始化
 document.addEventListener('DOMContentLoaded', () => {
+    setDefaultDate();
     loadCities();
     document.getElementById('planBtn').addEventListener('click', generatePlan);
 });

@@ -64,21 +64,13 @@ def get_city_coord(city: str):
     return CITY_COORDS.get(city)
 
 
-def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, num_children: int):
+def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, num_children: int,
+                                  price_factor: dict = None):
     """估算城际交通费用（机票/高铁）
 
-    返回:
-        {
-            "type": "flight" | "high_speed_rail" | "unknown",
-            "type_label": "飞机" | "高铁" | "未知",
-            "distance_km": float,
-            "adult_price": float,
-            "child_price": float,
-            "total_cost": float,
-            "duration_hours": float,
-            "description": str,
-            "round_trip": bool,
-        }
+    Args:
+        price_factor: 淡旺季价格系数 dict，来自 pricing.compute_price_factor()
+                      如果提供，交通票价会乘以系数
     """
     from_coord = get_city_coord(from_city)
     to_coord = get_city_coord(to_city)
@@ -94,6 +86,7 @@ def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, 
             "duration_hours": 0,
             "description": f"暂无「{from_city}」到「{to_city}」的交通数据",
             "round_trip": True,
+            "price_factor": price_factor,
         }
 
     import math
@@ -106,30 +99,40 @@ def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, 
     a = math.sin(dlat/2)**2 + math.cos(lat1_r)*math.cos(lat2_r)*math.sin(dlng/2)**2
     distance = R * 2 * math.atan2(math.sqrt(a), math.sqrt(1-a))
 
+    # 价格系数
+    mult = price_factor["factor"] if price_factor else 1.0
+
     # 按距离选择交通方式
     if distance > 800:
-        # 飞机：基础票价按距离估算
-        # 基础票价 = 距离 * 0.6 + 固定费用(机建燃油)
-        base_price = distance * 0.6 + 50  # 机建燃油费50元
-        adult_price = round(base_price, 0)
-        child_price = round(base_price * 0.5, 0)  # 儿童半价
+        # 飞机：基础票价 = 距离 * 0.6 + 机建燃油50元
+        base_price = distance * 0.6 + 50
+        # 机建燃油费不随淡旺季浮动，只有票价部分浮动
+        fuel_surcharge = 50
+        ticket_part = (base_price - fuel_surcharge) * mult + fuel_surcharge
+        adult_price = round(ticket_part, 0)
+        child_price = round(ticket_part * 0.5, 0)
         transport_type = "flight"
         type_label = "飞机"
-        duration = round(distance / 800, 1)  # 飞机平均速度800km/h
+        duration = round(distance / 800, 1)
         description = f"{from_city} ✈ {to_city}，约 {duration} 小时"
     else:
-        # 高铁：基础票价按距离估算
-        # 二等座票价 ≈ 距离 * 0.45
+        # 高铁：二等座票价 ≈ 距离 * 0.45
         base_price = distance * 0.45
-        adult_price = round(base_price, 0)
-        child_price = round(base_price * 0.5, 0)  # 儿童半价
+        adult_price = round(base_price * mult, 0)
+        child_price = round(base_price * mult * 0.5, 0)
         transport_type = "high_speed_rail"
         type_label = "高铁"
-        duration = round(distance / 250, 1)  # 高铁平均速度250km/h
+        duration = round(distance / 250, 1)
         description = f"{from_city} 🚄 {to_city}，约 {duration} 小时"
 
     # 往返费用
     total_cost = (adult_price * num_adults + child_price * num_children) * 2
+
+    # 在描述中加上价格系数说明
+    if mult != 1.0 and price_factor:
+        direction = "上浮" if mult > 1.0 else "下调"
+        pct = round((mult - 1.0) * 100)
+        description += f"（{price_factor['label']}，票价{direction}{abs(pct)}%）"
 
     return {
         "type": transport_type,
@@ -141,4 +144,5 @@ def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, 
         "duration_hours": duration,
         "description": description,
         "round_trip": True,
+        "price_factor": price_factor,
     }

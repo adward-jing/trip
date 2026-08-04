@@ -1,6 +1,7 @@
 """核心规划引擎 - 多约束条件旅行路线规划"""
 import math
 import random
+from datetime import date, timedelta
 from models import (
     TripConstraints, Attraction, Hotel, GasStation,
     DayPlan, TripPlan, TransportInfo
@@ -9,6 +10,10 @@ from data.cities import CITIES, ATTRACTIONS
 from data.hotels import HOTELS
 from data.gas_stations import GAS_STATIONS
 from data.city_coords import estimate_intercity_transport, get_city_coord
+from data.pricing import (
+    compute_price_factor, compute_avg_price_factor,
+    get_trip_date_range, get_holiday_name, PUBLIC_HOLIDAYS
+)
 
 
 def haversine_km(lat1, lng1, lat2, lng2):
@@ -34,20 +39,26 @@ def score_attraction(attr, preferences, visited_ids):
     return score
 
 
-def pick_hotel(city, remaining_budget, nights):
-    """根据剩余预算选酒店"""
+def pick_hotel(city, remaining_budget, nights, price_factor=None):
+    """根据剩余预算选酒店，价格随淡旺季浮动"""
     candidates = [h for h in HOTELS if h["city"] == city]
+    mult = price_factor["factor"] if price_factor else 1.0
+
     affordable = []
     for h in candidates:
-        total_cost = h["price_per_night"] * nights
+        adjusted_price = round(h["price_per_night"] * mult, 0)
+        total_cost = adjusted_price * nights
         if total_cost <= remaining_budget * 0.4:
-            affordable.append((h, total_cost))
+            affordable.append((h, adjusted_price, total_cost))
+
     if not affordable:
         candidates.sort(key=lambda h: h["price_per_night"])
         h = candidates[0]
-        return h, h["price_per_night"] * nights
+        adjusted_price = round(h["price_per_night"] * mult, 0)
+        return h, adjusted_price, adjusted_price * nights
+
     affordable.sort(key=lambda x: x[0]["rating"], reverse=True)
-    return affordable[0][0], affordable[0][1]
+    return affordable[0][0], affordable[0][1], affordable[0][2]
 
 
 def pick_gas_stations(city, route_points):
@@ -92,6 +103,12 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     num_adults = sum(1 for t in constraints.travelers if t.type == "adult")
     num_children = sum(1 for t in constraints.travelers if t.type == "child")
 
+    # 计算旅行日期范围
+    trip_dates = get_trip_date_range(constraints.start_date, days)
+
+    # 计算整体价格系数（用于交通等按整体计价）
+    avg_price_factor = compute_avg_price_factor(trip_dates, city)
+
     # 筛选目的地城市的景点
     city_attractions = [Attraction(**a) for a in ATTRACTIONS if a["city"] == city]
     if not city_attractions:
@@ -104,12 +121,13 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             warnings=[f"暂无「{city}」的景点数据，请选择：杭州、成都、苏州、南京"]
         )
 
-    # ---- 城际交通费用 ----
+    # ---- 城际交通费用（带淡旺季系数）----
     transport_info = None
     transport_total = 0
     if start_location and start_location != city:
         transport_info = estimate_intercity_transport(
-            start_location, city, num_adults, num_children
+            start_location, city, num_adults, num_children,
+            price_factor=avg_price_factor
         )
         transport_total = transport_info["total_cost"]
 
@@ -126,6 +144,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             days=[],
             route_coordinates=[],
             transport=transport_info,
+            price_factor=avg_price_factor,
             warnings=[f"⚠️ 仅城际交通费用 {transport_total} 元就已超出总预算 {budget} 元，请增加预算或更换近距离目的地"]
         )
 
@@ -135,9 +154,11 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     fuel_budget = remaining_after_transport * 0.15
     reserve_budget = remaining_after_transport * 0.10
 
-    # 选酒店
+    # 选酒店（带淡旺季价格浮动）
     nights = days - 1
-    hotel, hotel_total = pick_hotel(city, remaining_after_transport, nights)
+    hotel, hotel_adjusted_price, hotel_total = pick_hotel(
+        city, remaining_after_transport, nights, avg_price_factor
+    )
 
     # ---- 每日行程规划 ----
     visited_ids = set()
@@ -151,7 +172,16 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
 
     city_center = CITIES.get(city, {"lat": 0, "lng": 0})
 
+    weekday_names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
     for day_num in range(1, days + 1):
+        trip_date = trip_dates[day_num - 1] if day_num <= len(trip_dates) else date.today()
+        date_str = trip_date.isoformat()
+        weekday = weekday_names[trip_date.weekday()]
+
+        # 当日价格系数
+        day_price_factor = compute_price_factor(trip_date, city)
+
         # 每天选2-3个景点
         candidates = []
         for attr in city_attractions:
@@ -216,7 +246,6 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         day_transport_cost = 0
         day_transport_info = None
         if transport_info and transport_info["total_cost"] > 0:
-            # 去程费用算第一天，返程费用算最后一天
             half_transport = round(transport_info["total_cost"] / 2, 2)
             if day_num == 1:
                 day_transport_cost = half_transport
@@ -235,20 +264,32 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
 
         daily_total = day_ticket_cost + fuel_cost + meals_cost + day_transport_cost
         if day_num <= nights:
-            daily_total += hotel["price_per_night"]
+            daily_total += hotel_adjusted_price
+
+        # 当日日期标签
+        day_label = f"{date_str} {weekday}"
+        if day_price_factor["is_holiday"]:
+            day_label += f" · {day_price_factor['holiday_name']}"
 
         day_plan = DayPlan(
             day=day_num,
+            date=day_label,
             attractions=attractions_with_time,
-            hotel={"hotel": hotel, "cost": hotel["price_per_night"]} if day_num <= nights else None,
+            hotel={
+                "hotel": hotel,
+                "cost": hotel_adjusted_price,
+                "original_price": hotel["price_per_night"],
+                "price_adjusted": hotel_adjusted_price != hotel["price_per_night"],
+            } if day_num <= nights else None,
             gas_stations=[{"station": g, "reason": f"Day {day_num} 路线加油点"} for g in gas_stations],
             driving_km=driving_km,
             fuel_cost=fuel_cost,
             ticket_cost=day_ticket_cost,
-            hotel_cost=hotel["price_per_night"] if day_num <= nights else 0,
+            hotel_cost=hotel_adjusted_price if day_num <= nights else 0,
             meals_cost=meals_cost,
             transport_cost=day_transport_cost,
             transport_info=day_transport_info,
+            price_factor=day_price_factor,
             daily_total=round(daily_total, 2),
         )
         day_plans.append(day_plan)
@@ -278,6 +319,13 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     if transport_total > 0 and transport_total > budget * 0.4:
         warnings.append(f"城际交通费用 {transport_total} 元占预算比例较高（{transport_total/budget*100:.0f}%），可考虑更换近距离目的地")
 
+    # 淡旺季提示
+    mult = avg_price_factor["factor"]
+    if mult > 1.2:
+        warnings.append(f"📅 当前为{avg_price_factor['label']}，交通及酒店价格上浮约{(mult-1)*100:.0f}%，错峰出行可节省开支")
+    elif mult < 0.95:
+        warnings.append(f"📅 当前为{avg_price_factor['label']}，交通及酒店价格下调约{(1-mult)*100:.0f}%，是出行好时机")
+
     summary = {
         "total_cost": total_cost,
         "budget": budget,
@@ -300,5 +348,6 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         days=day_plans,
         route_coordinates=all_route_coords,
         transport=transport_info,
+        price_factor=avg_price_factor,
         warnings=warnings,
     )
