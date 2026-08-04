@@ -27,6 +27,7 @@ class TripConstraints(BaseModel):
     vehicle_range_km: float = Field(default=400, description="满油续航里程（km）")
     fuel_tank_capacity: float = Field(default=50, description="油箱容量（L）")
     fuel_price: float = Field(default=8.0, description="油价（元/L）")
+    need_rental_car: bool = Field(default=True, description="是否在目的地租车")
 
 
 class Attraction(BaseModel):
@@ -92,6 +93,7 @@ class DayPlan(BaseModel):
     gas_stations: list[dict] = []
     driving_km: float = 0
     fuel_cost: float = 0
+    local_transport_cost: float = 0       # 市内交通费（不租车时：打车/地铁/公交）
     ticket_cost: float = 0
     hotel_cost: float = 0
     meals_cost: float = 0

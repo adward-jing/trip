@@ -43,6 +43,7 @@ async function generatePlan() {
         vehicle_range_km: 400,
         fuel_tank_capacity: parseFloat(document.getElementById('fuelTank').value),
         fuel_price: parseFloat(document.getElementById('fuelPrice').value),
+        need_rental_car: document.getElementById('needRentalCar').checked,
     };
 
     document.getElementById('loading').style.display = 'block';
@@ -123,8 +124,9 @@ function renderPlan(plan) {
         <div class="summary-card"><div class="label">人数</div><div class="value">${s.travelers}人</div></div>
         <div class="summary-card"><div class="label">酒店</div><div class="value">¥${s.hotel_total}</div></div>
         <div class="summary-card"><div class="label">门票</div><div class="value">¥${s.ticket_total}</div></div>
-        <div class="summary-card"><div class="label">油费</div><div class="value">¥${s.fuel_total}</div></div>
-        <div class="summary-card"><div class="label">餐饮</div><div class="value">¥${s.meals_total}</div></div>
+        ${s.fuel_total > 0 ? '<div class="summary-card"><div class="label">⛽ 油费</div><div class="value">¥' + s.fuel_total + '</div></div>' : ''}
+        ${s.local_transport_total > 0 ? '<div class="summary-card"><div class="label">🚕 市内交通</div><div class="value">¥' + s.local_transport_total + '</div></div>' : ''}
+        <div class="summary-card"><div class="label">🍽️ 餐饮</div><div class="value">¥${s.meals_total}</div></div>
     `;
     if (s.transport_total > 0) {
         summaryCards += `<div class="summary-card"><div class="label">🚄/✈ 城际交通</div><div class="value">¥${s.transport_total}</div></div>`;
@@ -213,11 +215,16 @@ function renderPlan(plan) {
         const factorBadge = day.price_factor ? renderFactorBadge(day.price_factor) : '';
 
         const dayMetaItems = [
-            `<span>🚗 驾车 ${day.driving_km} km</span>`,
-            `<span>⛽ 油费 ¥${day.fuel_cost}</span>`,
-            `<span>🎫 门票 ¥${day.ticket_cost}</span>`,
-            `<span>🍽️ 餐饮 ¥${day.meals_cost}</span>`,
         ];
+        if (day.fuel_cost > 0) {
+            dayMetaItems.push(`<span>🚗 驾车 ${day.driving_km} km</span>`);
+            dayMetaItems.push(`<span>⛽ 油费 ¥${day.fuel_cost}</span>`);
+        }
+        if (day.local_transport_cost > 0) {
+            dayMetaItems.push(`<span>🚕 市内交通 ¥${day.local_transport_cost}</span>`);
+        }
+        dayMetaItems.push(`<span>🎫 门票 ¥${day.ticket_cost}</span>`);
+        dayMetaItems.push(`<span>🍽️ 餐饮 ¥${day.meals_cost}</span>`);
         if (day.hotel_cost > 0) dayMetaItems.push(`<span>🏨 酒店 ¥${day.hotel_cost}</span>`);
         if (day.transport_cost > 0) dayMetaItems.push(`<span>✈️/🚄 交通 ¥${day.transport_cost}</span>`);
 
@@ -308,4 +315,18 @@ document.addEventListener('DOMContentLoaded', () => {
     setDefaultDate();
     loadCities();
     document.getElementById('planBtn').addEventListener('click', generatePlan);
+
+    // 租车选项联动
+    const rentalCheckbox = document.getElementById('needRentalCar');
+    const fuelTankGroup = document.getElementById('fuelTankGroup');
+    const fuelPriceGroup = document.getElementById('fuelPriceGroup');
+
+    function toggleFuelFields() {
+        const show = rentalCheckbox.checked;
+        fuelTankGroup.style.display = show ? '' : 'none';
+        fuelPriceGroup.style.display = show ? '' : 'none';
+    }
+
+    rentalCheckbox.addEventListener('change', toggleFuelFields);
+    toggleFuelFields(); // 初始状态
 });

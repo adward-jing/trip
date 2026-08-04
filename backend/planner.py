@@ -82,6 +82,21 @@ def compute_fuel_cost(distance_km, fuel_price, consumption_per_100km=8.0):
     return round(liters * fuel_price, 2)
 
 
+def estimate_local_transport(num_attractions, num_adults, num_children):
+    """估算市内交通费（不租车时：打车/地铁/公交混合）
+
+    规则：
+      - 每个景点往返约 40 元打车（基础）
+      - 每人每天公交/地铁约 15 元
+      - 有儿童时略减（可能共享打车）
+    """
+    taxi_per_attraction = 40  # 单程~20元，往返~40元
+    transit_per_person = 15   # 每人每天地铁/公交
+    total_travelers = num_adults + num_children
+    cost = taxi_per_attraction * max(num_attractions, 1) + transit_per_person * total_travelers
+    return round(cost, 2)
+
+
 def estimate_meals(num_adults, num_children, day):
     """估算每日餐费"""
     adult_meal = 60
@@ -98,6 +113,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     budget = constraints.budget
     preferences = constraints.preferences
     start_location = constraints.start_location.strip()
+    need_car = constraints.need_rental_car
 
     # 统计人数
     num_adults = sum(1 for t in constraints.travelers if t.type == "adult")
@@ -151,7 +167,11 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     hotel_budget = remaining_after_transport * 0.33
     ticket_budget = remaining_after_transport * 0.20
     meals_budget = remaining_after_transport * 0.20
-    fuel_budget = remaining_after_transport * 0.15
+    if need_car:
+        fuel_budget = remaining_after_transport * 0.15
+    else:
+        fuel_budget = 0  # 不租车，无油费
+    local_transport_budget = remaining_after_transport * 0.15 if not need_car else 0
     reserve_budget = remaining_after_transport * 0.10
 
     # 选酒店
@@ -168,6 +188,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
 
     total_ticket_cost = 0
     total_fuel_cost = 0
+    total_local_transport_cost = 0
     total_meals_cost = 0
 
     city_center = CITIES.get(city, {"lat": 0, "lng": 0})
@@ -259,9 +280,16 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             )
         driving_km = round(driving_km, 1)
 
-        fuel_cost = compute_fuel_cost(driving_km, constraints.fuel_price)
+        if need_car:
+            fuel_cost = compute_fuel_cost(driving_km, constraints.fuel_price)
+            local_transport_cost = 0
+            gas_stations = pick_gas_stations(city, route_points)
+        else:
+            fuel_cost = 0
+            local_transport_cost = estimate_local_transport(len(day_attractions), num_adults, num_children)
+            gas_stations = []
+
         meals_cost = estimate_meals(num_adults, num_children, day_num)
-        gas_stations = pick_gas_stations(city, route_points)
 
         # 时间段分配
         time_slots = ["09:00-12:00", "13:30-16:00", "16:30-18:30"]
@@ -307,7 +335,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
                     "description": f"返程: {return_desc}",
                 }
 
-        daily_total = day_ticket_cost + fuel_cost + meals_cost + day_transport_cost
+        daily_total = day_ticket_cost + fuel_cost + local_transport_cost + meals_cost + day_transport_cost
         if day_num <= nights:
             daily_total += hotel_adjusted_price
 
@@ -328,6 +356,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             gas_stations=[{"station": g, "reason": f"Day {day_num} 路线加油点"} for g in gas_stations],
             driving_km=driving_km,
             fuel_cost=fuel_cost,
+            local_transport_cost=local_transport_cost,
             ticket_cost=day_ticket_cost,
             hotel_cost=hotel_adjusted_price if day_num <= nights else 0,
             meals_cost=meals_cost,
@@ -343,10 +372,11 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
 
         total_ticket_cost += day_ticket_cost
         total_fuel_cost += fuel_cost
+        total_local_transport_cost += local_transport_cost
         total_meals_cost += meals_cost
 
     # 汇总
-    total_cost = round(hotel_total + total_ticket_cost + total_fuel_cost + total_meals_cost + transport_total, 2)
+    total_cost = round(hotel_total + total_ticket_cost + total_fuel_cost + total_local_transport_cost + total_meals_cost + transport_total, 2)
     remaining = round(budget - total_cost, 2)
 
     if remaining < 0:
@@ -356,8 +386,10 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     else:
         warnings.append(f"预算充足，剩余 {remaining} 元可用于购物或备用")
 
-    if total_fuel_cost > fuel_budget:
+    if need_car and total_fuel_cost > fuel_budget:
         warnings.append(f"油费 {total_fuel_cost} 元超出油费预算 {fuel_budget:.0f} 元")
+    if not need_car and total_local_transport_cost > local_transport_budget:
+        warnings.append(f"市内交通 {total_local_transport_cost} 元超出交通预算 {local_transport_budget:.0f} 元")
 
     if total_ticket_cost > ticket_budget:
         warnings.append(f"门票 {total_ticket_cost} 元超出门票预算 {ticket_budget:.0f} 元，可考虑增加免费景点")
@@ -382,6 +414,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         "hotel_total": round(hotel_total, 2),
         "ticket_total": round(total_ticket_cost, 2),
         "fuel_total": round(total_fuel_cost, 2),
+        "local_transport_total": round(total_local_transport_cost, 2),
         "meals_total": round(total_meals_cost, 2),
         "transport_total": round(transport_total, 2),
         "reserve": round(reserve_budget, 2),
