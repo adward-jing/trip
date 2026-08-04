@@ -21,9 +21,9 @@ class TripConstraints(BaseModel):
     days: int = Field(..., ge=1, description="旅行天数")
     destination: str = Field(..., description="目的地城市")
     start_location: str = Field(default="", description="出发地")
-    start_date: str = Field(default="", description="出发日期 (YYYY-MM-DD)，留空则默认今天")
-    transport: str = Field(default="driving", description="交通方式: driving/public/transit")
-    preferences: list[str] = Field(default=[], description="偏好类型: nature/history/food/amusement/relaxation")
+    start_date: str = Field(default="", description="出发日期 (YYYY-MM-DD)")
+    transport: str = Field(default="driving", description="交通方式")
+    preferences: list[str] = Field(default=[], description="偏好类型")
     vehicle_range_km: float = Field(default=400, description="满油续航里程（km）")
     fuel_tank_capacity: float = Field(default=50, description="油箱容量（L）")
     fuel_price: float = Field(default=8.0, description="油价（元/L）")
@@ -80,7 +80,7 @@ class TransportInfo(BaseModel):
     duration_hours: float = 0
     description: str = ""
     round_trip: bool = True
-    price_factor: Optional[dict] = None  # 淡旺季价格系数信息
+    price_factor: Optional[dict] = None
 
 
 class DayPlan(BaseModel):
@@ -97,7 +97,9 @@ class DayPlan(BaseModel):
     meals_cost: float = 0
     transport_cost: float = 0
     transport_info: Optional[dict] = None
-    price_factor: Optional[dict] = None  # 当日价格系数
+    price_factor: Optional[dict] = None
+    is_free_day: bool = False          # 是否为自由活动日（景点耗尽时的兜底）
+    day_note: str = ""                 # 当日备注/提示
     daily_total: float = 0
 
 
@@ -108,5 +110,5 @@ class TripPlan(BaseModel):
     days: list[DayPlan]
     route_coordinates: list[list[float]]
     transport: Optional[dict] = None
-    price_factor: Optional[dict] = None  # 整体价格系数
+    price_factor: Optional[dict] = None
     warnings: list[str] = []

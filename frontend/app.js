@@ -167,9 +167,9 @@ function renderPlan(plan) {
     const dayDiv = document.getElementById('dayPlans');
     dayDiv.innerHTML = plan.days.map(day => {
         const attractionsHtml = day.attractions.map(a => `
-            <div class="attraction-item">
+            <div class="attraction-item${a.is_rerun ? ' rerun-item' : ''}">
                 <div class="attraction-info">
-                    <div class="attraction-time">⏰ ${a.time_slot}</div>
+                    <div class="attraction-time">⏰ ${a.time_slot}${a.is_rerun ? ' 🔄 重游推荐' : ''}</div>
                     <div class="attraction-name">📍 ${a.attraction.name}</div>
                     <div class="attraction-meta">
                         ${a.attraction.description} |
@@ -181,6 +181,9 @@ function renderPlan(plan) {
                 <div class="attraction-cost">¥${a.estimated_cost}</div>
             </div>
         `).join('');
+
+        const dayNoteHtml = day.day_note ? `<div class="day-note">📰 ${day.day_note}</div>` : '';
+        const freeDayBadge = day.is_free_day ? '<span class="factor-badge factor-normal">🆓 自由活动日</span>' : '';
 
         // 酒店信息（展示原价 vs 调整后价格）
         let hotelHtml = '';
@@ -220,8 +223,9 @@ function renderPlan(plan) {
 
         return `
             <div class="day-card">
-                <h3>Day ${day.day} - 第${day.day}天 ${day.date ? `· ${day.date}` : ''} ${factorBadge}</h3>
+                <h3>Day ${day.day} - 第${day.day}天 ${day.date ? `· ${day.date}` : ''} ${factorBadge} ${freeDayBadge}</h3>
                 ${dayTransportHtml}
+                ${dayNoteHtml}
                 ${attractionsHtml}
                 ${hotelHtml}
                 ${gasHtml}

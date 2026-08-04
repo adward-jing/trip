@@ -106,7 +106,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     # 计算旅行日期范围
     trip_dates = get_trip_date_range(constraints.start_date, days)
 
-    # 计算整体价格系数（用于交通等按整体计价）
+    # 计算整体价格系数
     avg_price_factor = compute_avg_price_factor(trip_dates, city)
 
     # 筛选目的地城市的景点
@@ -121,7 +121,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             warnings=[f"暂无「{city}」的景点数据，请选择：杭州、成都、苏州、南京"]
         )
 
-    # ---- 城际交通费用（带淡旺季系数）----
+    # ---- 城际交通费用 ----
     transport_info = None
     transport_total = 0
     if start_location and start_location != city:
@@ -131,7 +131,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         )
         transport_total = transport_info["total_cost"]
 
-    # ---- 预算分配（考虑交通费用后重新分配）----
+    # ---- 预算分配 ----
     remaining_after_transport = budget - transport_total
     if remaining_after_transport <= 0:
         return TripPlan(
@@ -154,7 +154,7 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     fuel_budget = remaining_after_transport * 0.15
     reserve_budget = remaining_after_transport * 0.10
 
-    # 选酒店（带淡旺季价格浮动）
+    # 选酒店
     nights = days - 1
     hotel, hotel_adjusted_price, hotel_total = pick_hotel(
         city, remaining_after_transport, nights, avg_price_factor
@@ -171,18 +171,24 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     total_meals_cost = 0
 
     city_center = CITIES.get(city, {"lat": 0, "lng": 0})
-
     weekday_names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+    # 景点总数 vs 需求量预估
+    total_attractions = len(city_attractions)
+    estimated_needed = days * 2  # 每天约 2 个景点
+    if total_attractions < estimated_needed:
+        warnings.append(
+            f"📍 {city}目前有 {total_attractions} 个景点，{days} 天行程约需 {estimated_needed} 个，"
+            f"部分日程将安排自由活动或重游推荐景点"
+        )
 
     for day_num in range(1, days + 1):
         trip_date = trip_dates[day_num - 1] if day_num <= len(trip_dates) else date.today()
         date_str = trip_date.isoformat()
         weekday = weekday_names[trip_date.weekday()]
-
-        # 当日价格系数
         day_price_factor = compute_price_factor(trip_date, city)
 
-        # 每天选2-3个景点
+        # 尝试选未去过的景点
         candidates = []
         for attr in city_attractions:
             s = score_attraction(
@@ -194,6 +200,23 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
                 candidates.append((attr, s))
 
         candidates.sort(key=lambda x: x[1], reverse=True)
+
+        # ---- 兜底策略：景点耗尽 ----
+        is_free_day = False
+        day_note = ""
+
+        if not candidates:
+            # 景点全部去过了，按评分选 top 景点重游
+            reranked = sorted(city_attractions, key=lambda a: a.rating, reverse=True)
+            # 偏好优先
+            if preferences:
+                reranked.sort(
+                    key=lambda a: (a.category in preferences, a.rating),
+                    reverse=True
+                )
+            candidates = [(reranked[0], 0)]  # score=0 标记为重游
+            is_free_day = True
+            day_note = f"📰 {city}的景点已游遍，今日推荐重游「{reranked[0].name}」或自由探索城市、品尝当地美食"
 
         day_attractions = []
         day_hours = 0
@@ -209,9 +232,18 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             day_hours += attr.suggested_hours
             ticket = attr.ticket_adult * num_adults + attr.ticket_child * num_children
             day_ticket_cost += ticket
-            visited_ids.add(attr.id)
+            if not is_free_day:
+                visited_ids.add(attr.id)
 
-        # 计算当天路线距离
+        # 如果连兜底景点都因时间不够没选上，强制选 1 个评分最高的
+        if not day_attractions and city_attractions:
+            best = max(city_attractions, key=lambda a: a.rating)
+            day_attractions.append(best)
+            day_ticket_cost = best.ticket_adult * num_adults + best.ticket_child * num_children
+            is_free_day = True
+            day_note = f"📰 今日推荐游览「{best.name}」或自由活动"
+
+        # 计算路线距离
         route_points = []
         if day_attractions:
             route_points.append([city_center["lat"], city_center["lng"]])
@@ -240,9 +272,10 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
                 "attraction": attr.model_dump(),
                 "time_slot": time_slots[i] if i < len(time_slots) else "自由活动",
                 "estimated_cost": ticket,
+                "is_rerun": is_free_day,  # 标记是否为重游
             })
 
-        # 城际交通费用分摊到首末天
+        # 城际交通费用分摊
         day_transport_cost = 0
         day_transport_info = None
         if transport_info and transport_info["total_cost"] > 0:
@@ -266,7 +299,6 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         if day_num <= nights:
             daily_total += hotel_adjusted_price
 
-        # 当日日期标签
         day_label = f"{date_str} {weekday}"
         if day_price_factor["is_holiday"]:
             day_label += f" · {day_price_factor['holiday_name']}"
@@ -290,6 +322,8 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
             transport_cost=day_transport_cost,
             transport_info=day_transport_info,
             price_factor=day_price_factor,
+            is_free_day=is_free_day,
+            day_note=day_note,
             daily_total=round(daily_total, 2),
         )
         day_plans.append(day_plan)
@@ -319,7 +353,6 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
     if transport_total > 0 and transport_total > budget * 0.4:
         warnings.append(f"城际交通费用 {transport_total} 元占预算比例较高（{transport_total/budget*100:.0f}%），可考虑更换近距离目的地")
 
-    # 淡旺季提示
     mult = avg_price_factor["factor"]
     if mult > 1.2:
         warnings.append(f"📅 当前为{avg_price_factor['label']}，交通及酒店价格上浮约{(mult-1)*100:.0f}%，错峰出行可节省开支")
