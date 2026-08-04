@@ -77,6 +77,8 @@ def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, 
 
     if not from_coord or not to_coord:
         return {
+            "from_city": from_city,
+            "to_city": to_city,
             "type": "unknown",
             "type_label": "未知",
             "distance_km": 0,
@@ -135,6 +137,8 @@ def estimate_intercity_transport(from_city: str, to_city: str, num_adults: int, 
         description += f"（{price_factor['label']}，票价{direction}{abs(pct)}%）"
 
     return {
+        "from_city": from_city,
+        "to_city": to_city,
         "type": transport_type,
         "type_label": type_label,
         "distance_km": round(distance, 0),
