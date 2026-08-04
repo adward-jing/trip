@@ -64,10 +64,11 @@ async function generatePlan() {
 
 // 渲染旅行计划
 function renderPlan(plan) {
-    // 预算概览
     const s = plan.summary;
     const remainingClass = s.remaining < 0 ? 'danger' : 'success';
-    document.getElementById('summaryGrid').innerHTML = `
+
+    // 预算概览
+    let summaryCards = `
         <div class="summary-card"><div class="label">总预算</div><div class="value">¥${s.budget}</div></div>
         <div class="summary-card"><div class="label">预计花费</div><div class="value">¥${s.total_cost}</div></div>
         <div class="summary-card ${remainingClass}"><div class="label">剩余</div><div class="value">¥${s.remaining}</div></div>
@@ -78,6 +79,30 @@ function renderPlan(plan) {
         <div class="summary-card"><div class="label">油费</div><div class="value">¥${s.fuel_total}</div></div>
         <div class="summary-card"><div class="label">餐饮</div><div class="value">¥${s.meals_total}</div></div>
     `;
+    if (s.transport_total > 0) {
+        summaryCards += `<div class="summary-card"><div class="label">🚄/✈ 城际交通</div><div class="value">¥${s.transport_total}</div></div>`;
+    }
+    document.getElementById('summaryGrid').innerHTML = summaryCards;
+
+    // 城际交通信息
+    let transportHtml = '';
+    if (plan.transport && plan.transport.total_cost > 0) {
+        const t = plan.transport;
+        const icon = t.type === 'flight' ? '✈️' : '🚄';
+        transportHtml = `
+            <div class="transport-info">
+                <h3>${icon} 城际交通 - ${t.type_label}（往返）</h3>
+                <div class="transport-detail">
+                    <span>📍 ${t.from_city} → ${t.to_city}</span>
+                    <span>📏 ${t.distance_km} km</span>
+                    <span>⏱️ 约 ${t.duration_hours} 小时</span>
+                    <span>👤 成人 ¥${t.adult_price}/人</span>
+                    ${t.child_price > 0 ? `<span>🧒 儿童 ¥${t.child_price}/人</span>` : ''}
+                    <span>💰 往返合计 ¥${t.total_cost}</span>
+                </div>
+            </div>
+        `;
+    }
 
     // 警告
     const warnDiv = document.getElementById('warnings');
@@ -120,23 +145,41 @@ function renderPlan(plan) {
                 油价 ¥${g.station.price}/L | ${g.reason}</div>
         `).join('');
 
+        // 城际交通信息（首末天）
+        const dayTransportHtml = day.transport_info ? `
+            <div class="day-transport-info">
+                ${day.transport_info.type === 'flight' ? '✈️' : '🚄'}
+                ${day.transport_info.description} |
+                ¥${day.transport_info.total_cost}
+            </div>
+        ` : '';
+
+        const dayMetaItems = [
+            `<span>🚗 驾车 ${day.driving_km} km</span>`,
+            `<span>⛽ 油费 ¥${day.fuel_cost}</span>`,
+            `<span>🎫 门票 ¥${day.ticket_cost}</span>`,
+            `<span>🍽️ 餐饮 ¥${day.meals_cost}</span>`,
+        ];
+        if (day.hotel_cost > 0) dayMetaItems.push(`<span>🏨 酒店 ¥${day.hotel_cost}</span>`);
+        if (day.transport_cost > 0) dayMetaItems.push(`<span>✈️/🚄 交通 ¥${day.transport_cost}</span>`);
+
         return `
             <div class="day-card">
                 <h3>Day ${day.day} - 第${day.day}天行程</h3>
+                ${dayTransportHtml}
                 ${attractionsHtml}
                 ${hotelHtml}
                 ${gasHtml}
-                <div class="day-meta">
-                    <span>🚗 驾车 ${day.driving_km} km</span>
-                    <span>⛽ 油费 ¥${day.fuel_cost}</span>
-                    <span>🎫 门票 ¥${day.ticket_cost}</span>
-                    <span>🍽️ 餐饮 ¥${day.meals_cost}</span>
-                    <span>🏨 酒店 ¥${day.hotel_cost}</span>
-                </div>
+                <div class="day-meta">${dayMetaItems.join('')}</div>
                 <div class="day-total">当日合计: ¥${day.daily_total}</div>
             </div>
         `;
     }).join('');
+
+    // 在每日行程上方插入交通信息
+    if (transportHtml) {
+        dayDiv.insertAdjacentHTML('beforebegin', transportHtml);
+    }
 
     // 渲染地图
     renderMap(plan);
@@ -156,7 +199,6 @@ function renderMap(plan) {
 
     if (plan.route_coordinates.length === 0) return;
 
-    // 绘制路线
     const routeLatLngs = plan.route_coordinates.map(c => [c[0], c[1]]);
     const routeLine = L.polyline(routeLatLngs, {
         color: '#764ba2',
@@ -166,7 +208,6 @@ function renderMap(plan) {
     }).addTo(mapInstance);
 
     // 标记景点
-    let dayOffset = 0;
     plan.days.forEach((day, dayIdx) => {
         day.attractions.forEach((a, i) => {
             const attr = a.attraction;
@@ -184,7 +225,6 @@ function renderMap(plan) {
             `);
         });
 
-        // 标记酒店
         if (day.hotel) {
             const h = day.hotel.hotel;
             L.marker([h.lat, h.lng], {
@@ -193,7 +233,6 @@ function renderMap(plan) {
               .bindPopup(`<b>${h.name}</b><br>¥${h.price_per_night}/晚`);
         }
 
-        // 标记加油站
         day.gas_stations.forEach(g => {
             const s = g.station;
             L.marker([s.lat, s.lng], {
@@ -203,7 +242,12 @@ function renderMap(plan) {
         });
     });
 
-    // 自适应缩放
+    // 如果有城际交通，标记出发地
+    if (plan.transport && plan.transport.from_city) {
+        // 出发地坐标由后端提供不太方便，这里简单跳过
+        // 实际可扩展在地图上绘制出发地→目的地连线
+    }
+
     mapInstance.fitBounds(routeLine.getBounds(), { padding: [40, 40] });
 }
 

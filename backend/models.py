@@ -36,8 +36,8 @@ class Attraction(BaseModel):
     category: str  # nature/history/food/amusement/relaxation
     ticket_adult: float = 0
     ticket_child: float = 0
-    suggested_hours: float = 2  # 建议游玩时长（小时）
-    rating: float = 4.0  # 评分 1-5
+    suggested_hours: float = 2
+    rating: float = 4.0
     lat: float
     lng: float
     description: str = ""
@@ -60,30 +60,48 @@ class GasStation(BaseModel):
     id: str
     name: str
     city: str
-    price: float = 8.0  # 油价（元/L）
+    price: float = 8.0
     lat: float
     lng: float
     address: str = ""
 
 
+class TransportInfo(BaseModel):
+    """城际交通信息"""
+    from_city: str = ""
+    to_city: str = ""
+    type: str = "unknown"  # flight / high_speed_rail / unknown
+    type_label: str = "未知"
+    distance_km: float = 0
+    adult_price: float = 0
+    child_price: float = 0
+    total_cost: float = 0
+    duration_hours: float = 0
+    description: str = ""
+    round_trip: bool = True
+
+
 class DayPlan(BaseModel):
     """单日行程"""
     day: int
-    attractions: list[dict]  # [{attraction: Attraction, time_slot: str, estimated_cost: float}]
-    hotel: Optional[dict] = None  # {hotel: Hotel, cost: float}
-    gas_stations: list[dict] = []  # [{station: GasStation, reason: str}]
+    attractions: list[dict]
+    hotel: Optional[dict] = None
+    gas_stations: list[dict] = []
     driving_km: float = 0
     fuel_cost: float = 0
     ticket_cost: float = 0
     hotel_cost: float = 0
     meals_cost: float = 0
+    transport_cost: float = 0
+    transport_info: Optional[dict] = None  # 城际交通信息（仅首末天）
     daily_total: float = 0
 
 
 class TripPlan(BaseModel):
     """完整旅行计划"""
     destination: str
-    summary: dict  # {total_cost, budget, remaining, days, travelers}
+    summary: dict
     days: list[DayPlan]
-    route_coordinates: list[list[float]]  # [[lat, lng], ...] 用于地图绘制
+    route_coordinates: list[list[float]]
+    transport: Optional[dict] = None  # 城际交通总信息
     warnings: list[str] = []
