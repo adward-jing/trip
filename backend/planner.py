@@ -308,7 +308,13 @@ def plan_trip(constraints: TripConstraints) -> TripPlan:
         day_transport_info = None
         if transport_info and transport_info["total_cost"] > 0:
             half_transport = round(transport_info["total_cost"] / 2, 2)
-            if day_num == 1:
+            if days == 1:
+                day_transport_cost = transport_info["total_cost"]
+                day_transport_info = {
+                    **transport_info,
+                    "description": f"往返: {transport_info['description']}",
+                }
+            elif day_num == 1:
                 day_transport_cost = half_transport
                 day_transport_info = {
                     **transport_info,
